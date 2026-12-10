@@ -19,6 +19,7 @@ import {
   passwordStrength,
   MIN_PASSWORD_STRENGTH_SCORE,
 } from '../utils/onboarding-helpers';
+import { trackSignUp } from '../utils/analytics';
 
 type TutorOnboardingDraft = {
   v: 1;
@@ -768,6 +769,7 @@ export function TutorSignup({ onBackToSignIn, initialData, onSignupComplete, ses
         // lost, it just happens one screen later instead of failing silently here.
 
         clearOnboardingDraft();
+        trackSignUp('tutor');
         // Email confirmation required — show the "check your email" screen
         setEmailConfirmationSent(true);
         setResendState('idle');

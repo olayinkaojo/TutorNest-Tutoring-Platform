@@ -16,6 +16,7 @@ import {
 import { CheckCircle, AlertCircle, ArrowLeft, UserPlus, Mail, Clock, RotateCcw } from 'lucide-react';
 import KFALogo from './KFALogo';
 import { projectId, publicAnonKey } from '../utils/supabase/info';
+import { trackSignUp } from '../utils/analytics';
 
 const supabase = getSupabaseClient();
 
@@ -310,6 +311,7 @@ export function StudentSignup({ onBackToSignIn, initialData, onSignupSuccess }: 
         }
 
         clearDraft();
+        trackSignUp('student');
         setSuccess(true);
         setTimeout(() => {
           onSignupSuccess?.();
@@ -367,6 +369,7 @@ export function StudentSignup({ onBackToSignIn, initialData, onSignupSuccess }: 
         }
 
         clearDraft();
+        trackSignUp('student');
         setSuccess(true);
         setAwaitingParentLink(true);
         setTimeout(() => {

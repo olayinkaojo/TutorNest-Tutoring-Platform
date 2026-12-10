@@ -7,6 +7,7 @@ import { Alert, AlertDescription } from './ui/alert';
 import { Check, Calendar, Clock, TrendingUp, Loader2, AlertCircle, CheckCircle } from 'lucide-react';
 import { projectId, publicAnonKey } from '../utils/supabase/info';
 import { formatRawTimeWAT, WAT_TIMEZONE } from '../utils/timezone';
+import { trackPurchase } from '../utils/analytics';
 
 // ─── Fixed plan definitions ────────────────────────────────────────────────
 // Mirror of PAYMENT_PLANS in payment-routes.tsx (the server is the source of
@@ -111,7 +112,7 @@ export function BookSessionWithPayment({
     return () => cancelAnimationFrame(frame);
   }, []);
 
-  const confirmPayment = async (reference: string, planName: string) => {
+  const confirmPayment = async (reference: string, planName: string, plan?: typeof PLANS[number]) => {
     const confirmRes = await fetch(
       `https://${projectId}.supabase.co/functions/v1/make-server-cbd74580/payments/confirm-plan/${reference}`,
       {
@@ -132,6 +133,9 @@ export function BookSessionWithPayment({
       throw new Error(confirmData.error || 'Sessions could not be created after payment');
     }
 
+    if (plan) {
+      trackPurchase({ transactionId: reference, value: plan.price, itemId: plan.planType, itemName: plan.name, category: 'lessons' });
+    }
     setSuccess({ sessions: confirmData.sessionsCreated, planName });
   };
 
@@ -240,7 +244,7 @@ export function BookSessionWithPayment({
         return;
       }
 
-      await confirmPayment(successTxRef, plan.name);
+      await confirmPayment(successTxRef, plan.name, plan);
     } catch (err: any) {
       console.error('Payment error:', err);
       setError(err.message || 'Payment failed. Please try again.');

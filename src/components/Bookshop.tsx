@@ -7,6 +7,7 @@ import { ImageWithFallback } from './figma/ImageWithFallback';
 import { Book, ShoppingCart, Search, Star, Filter, Crown, CheckCircle2 } from 'lucide-react';
 import { projectId } from '../utils/supabase/info';
 import { formatNaira } from '../utils/currency';
+import { trackPurchase } from '../utils/analytics';
 
 interface Book {
   id: string;
@@ -225,6 +226,7 @@ export function Bookshop({ session, subscriptionTier }: BookshopProps) {
       );
       const verifyData = await verifyRes.json();
       if (verifyRes.ok && verifyData.success) {
+        trackPurchase({ transactionId: successTxRef, value: Number(amount) || 0, itemId: 'bookshop', itemName: `Books (${cart.length})`, category: 'books', quantity: cart.length || 1 });
         alert('Purchase successful! Books added to your library.');
         setCart([]);
       } else {

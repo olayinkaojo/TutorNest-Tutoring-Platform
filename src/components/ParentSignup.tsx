@@ -15,6 +15,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/
 import { Progress } from './ui/progress';
 import { Users, AlertCircle, CheckCircle, RotateCcw } from 'lucide-react';
 import KFALogo from './KFALogo';
+import { trackSignUp } from '../utils/analytics';
 
 interface ParentSignupProps {
   onBackToSignIn?: () => void;
@@ -297,6 +298,7 @@ export function ParentSignup({ onBackToSignIn, initialData, onSignupSuccess }: P
         throw new Error('Failed to create account');
       }
 
+      trackSignUp('parent');
       clearDraft();
       setEmailConfirmationSent(true);
     } catch (err: unknown) {
