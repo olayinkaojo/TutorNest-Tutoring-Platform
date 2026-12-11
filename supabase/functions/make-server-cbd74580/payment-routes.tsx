@@ -6,6 +6,11 @@ import { sendEmail, emailTemplates } from './email-service.tsx';
 import { logAuditEvent } from './activity-log.tsx';
 import { buildIcsContent, createCalendarDownloadLink, buildWeeklyRRule } from './calendar-ics.tsx';
 import { createDailyRoom } from './daily-video-routes.tsx';
+import {
+  type PlannedSession, type WeeklySlot,
+  buildPlanSessions, slotsForPayment, validateSecondSlot, describeWeeklySlots,
+  lessonJoinUrl, addDays,
+} from './plan-schedule.tsx';
 import { createGoogleCalendarEvent } from './google-calendar-routes.tsx';
 import { createGoogleMeetSpace, isGoogleMeetConfigured, jitsiFallbackLink } from './google-meet.tsx';
 import { createNotification, notifyAdmins } from './notification-broker.tsx';
@@ -38,51 +43,18 @@ function addMinutesToTime(time: string, mins: number): string {
   return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
 }
 
-function generateBookingDates(startDate: Date, sessionsCount: number, sessionsPerWeek: number): Date[] {
-  const dates: Date[] = [];
-  if (sessionsPerWeek === 1) {
-    const cur = new Date(startDate);
-    for (let i = 0; i < sessionsCount; i++) {
-      dates.push(new Date(cur));
-      cur.setDate(cur.getDate() + 7);
-    }
-  } else {
-    // Twice weekly: session 1 on start date, session 2 three days later,
-    // repeat each week. The week count used to be hardcoded to 13 (the
-    // only twice-weekly plan at the time) — a 4-week monthly plan would
-    // have silently created 26 sessions for an 8-session payment.
-    const weeks = Math.ceil(sessionsCount / 2);
-    for (let week = 0; week < weeks; week++) {
-      const first = new Date(startDate);
-      first.setDate(startDate.getDate() + week * 7);
-      dates.push(new Date(first));
-      const second = new Date(first);
-      second.setDate(first.getDate() + 3);
-      dates.push(new Date(second));
-    }
-  }
-  return dates;
-}
-
-// Returns the first date (YYYY-MM-DD) on which `tutorId` already has a
-// confirmed/scheduled booking overlapping [startTime, endTime), or null if
-// every date in `dates` is free. Used to stop a parent from paying for a
-// slot the tutor can't actually deliver.
-async function findBookingConflict(
-  tutorId: string,
-  dates: Date[],
-  startTime: string,
-  endTime: string,
-): Promise<string | null> {
-  for (const d of dates) {
-    const dateStr = d.toISOString().split('T')[0];
-    const existing = await db.getBookingsByTutorAndDate(tutorId, dateStr);
+// Returns the first session ("YYYY-MM-DD at HH:MM") that overlaps a
+// booking `tutorId` already has, or null if every session is free. Used to
+// stop a parent from paying for a slot the tutor can't actually deliver.
+// Each session carries its own time — a twice-weekly plan's two weekly
+// lessons can be at different times.
+async function findBookingConflict(tutorId: string, sessions: PlannedSession[]): Promise<string | null> {
+  for (const { date, startTime, endTime } of sessions) {
+    const existing = await db.getBookingsByTutorAndDate(tutorId, date);
     const conflict = existing.find((b) =>
-      (startTime >= b.startTime && startTime < b.endTime) ||
-      (endTime > b.startTime && endTime <= b.endTime) ||
-      (startTime <= b.startTime && endTime >= b.endTime)
+      b.status !== 'cancelled' && startTime < b.endTime && endTime > b.startTime
     );
-    if (conflict) return dateStr;
+    if (conflict) return `${date} at ${startTime}`;
   }
   return null;
 }
@@ -1241,7 +1213,7 @@ app.post('/payments/initiate-plan', async (c) => {
     if (!userId) return c.json({ error: 'Unauthorized' }, 401);
 
     const body = await c.req.json() as Record<string, any>;
-    const { planType, tutorId, studentId, startDate, startTime, subject, email } = body;
+    const { planType, tutorId, studentId, startDate, startTime, subject, email, secondDate, secondTime } = body;
 
     const plan = PAYMENT_PLANS[planType as string];
     if (!plan) return c.json({ error: `Invalid plan type. Must be one of: ${Object.keys(PAYMENT_PLANS).join(', ')}.` }, 400);
@@ -1267,19 +1239,22 @@ app.post('/payments/initiate-plan', async (c) => {
 
     if (!FLUTTERWAVE_SECRET_KEY) return c.json({ error: 'Payment not configured yet' }, 503);
 
+    // Twice-weekly plans need BOTH weekly lessons chosen by the family —
+    // the second is no longer invented as "3 days later, same time".
+    const slots: WeeklySlot[] = [{ date: startDate, time: startTime }];
+    if (plan.sessionsPerWeek === 2) {
+      const second = { date: secondDate, time: secondTime };
+      const invalid = validateSecondSlot(slots[0], second);
+      if (invalid) return c.json({ error: invalid, code: 'SECOND_SLOT_REQUIRED' }, 400);
+      slots.push(second as WeeklySlot);
+    }
+
     // Reject before any money moves if the tutor is already booked for any
-    // session this plan would create — e.g. a once-weekly plan checks every
-    // weekly date up front, not just the first one.
-    const requestedStart = new Date(startDate + 'T12:00:00+01:00');
-    const requestedEnd = addMinutesToTime(startTime, 60);
-    const conflictDate = await findBookingConflict(
-      tutorId,
-      generateBookingDates(requestedStart, plan.sessions, plan.sessionsPerWeek),
-      startTime,
-      requestedEnd,
-    );
-    if (conflictDate) {
-      return c.json({ error: `This tutor already has a session booked on ${conflictDate} at that time. Please pick a different time or date.` }, 409);
+    // session this plan would create — every weekly date of every slot is
+    // checked up front, not just the first one.
+    const conflict = await findBookingConflict(tutorId, buildPlanSessions(plan, slots));
+    if (conflict) {
+      return c.json({ error: `This tutor already has a session booked on ${conflict}. Please pick a different time or day.` }, 409);
     }
 
     // Generate a unique reference — this is passed directly to the Flutterwave
@@ -1303,6 +1278,10 @@ app.post('/payments/initiate-plan', async (c) => {
       subject: subject ?? null,
       status: 'pending',
     });
+    // The payments table has one start date/time column pair; the full
+    // weekly pattern lives alongside it so confirmPlanPayment can rebuild
+    // exactly the schedule the family chose.
+    await kv.set(`payment_schedule:${paymentId}`, { slots });
 
     return c.json({
       success: true,
@@ -1375,11 +1354,11 @@ async function confirmPlanPayment(reference: string): Promise<{ sessionsCreated:
     throw new Error('Payment amount did not match the expected price — no sessions were created. Please contact support.');
   }
 
-  // Generate all session dates and create booking rows
-  // Parse startDate as noon WAT (+01:00) to avoid UTC date shifting
-  const startDate = new Date(payment.startDate + 'T12:00:00+01:00');
-  const bookingDates = generateBookingDates(startDate, plan.sessions, plan.sessionsPerWeek);
-  const endTime = addMinutesToTime(payment.startTime, 60);
+  // Rebuild the exact weekly pattern the family chose at checkout.
+  const storedSchedule = await kv.get(`payment_schedule:${payment.id}`) as { slots?: WeeklySlot[] } | null;
+  const slots = slotsForPayment(plan, payment.startDate, payment.startTime, storedSchedule);
+  const sessions = buildPlanSessions(plan, slots);
+  const lastSessionDate = sessions[sessions.length - 1].date;
 
   // initiate-plan already rejected this slot once if it was taken, but two
   // parents can race between then and here (both pay for the same open
@@ -1387,27 +1366,27 @@ async function confirmPlanPayment(reference: string): Promise<{ sessionsCreated:
   // by Flutterwave at this point, so we still create the sessions — pulling
   // them back would mean a refund, not just a 409 — but we flag it loudly
   // so admin can manually resolve the double-booking with the tutor.
-  const raceConflictDate = await findBookingConflict(payment.tutorId, bookingDates, payment.startTime, endTime);
+  const raceConflictDate = await findBookingConflict(payment.tutorId, sessions);
   if (raceConflictDate) {
     console.error(`confirmPlanPayment: tutor ${payment.tutorId} already booked on ${raceConflictDate} — creating sessions anyway (paid), flagging for manual resolution.`);
     await logAuditEvent({
       userId: payment.userId,
       action: 'booking_conflict_after_payment',
       category: 'bookings',
-      description: `Payment ${reference} was confirmed but tutor ${payment.tutorId} already has another booking on ${raceConflictDate} at ${payment.startTime}. Sessions were created anyway since payment succeeded — needs manual rescheduling with the tutor/family.`,
+      description: `Payment ${reference} was confirmed but tutor ${payment.tutorId} already has another booking on ${raceConflictDate}. Sessions were created anyway since payment succeeded — needs manual rescheduling with the tutor/family.`,
       severity: 'critical',
       metadata: { paymentId: payment.id, reference, tutorId: payment.tutorId, conflictDate: raceConflictDate, startTime: payment.startTime },
     }).catch(() => {});
     await notifyAdmins({
       type: 'system_alert',
       title: 'Double-booking after payment — needs manual resolution',
-      message: `A paid plan (ref ${reference}) collided with an existing booking for tutor ${payment.tutorId} on ${raceConflictDate} at ${payment.startTime}. Sessions were still created since the parent already paid — please contact the tutor and family to reschedule one of them.`,
+      message: `A paid plan (ref ${reference}) collided with an existing booking for tutor ${payment.tutorId} on ${raceConflictDate}. Sessions were still created since the parent already paid — please contact the tutor and family to reschedule one of them.`,
       actionUrl: '/dashboard/admin/sessions',
     }).catch(() => {});
   }
 
   const bookingIds: string[] = [];
-  for (let i = 0; i < bookingDates.length; i++) {
+  for (let i = 0; i < sessions.length; i++) {
     const bookingId = crypto.randomUUID();
     await db.createBooking({
       id: bookingId,
@@ -1418,9 +1397,9 @@ async function confirmPlanPayment(reference: string): Promise<{ sessionsCreated:
       tutorId: payment.tutorId,
       studentId: payment.studentId,
       userId: payment.userId,
-      date: bookingDates[i].toISOString().split('T')[0],
-      startTime: payment.startTime,
-      endTime,
+      date: sessions[i].date,
+      startTime: sessions[i].startTime,
+      endTime: sessions[i].endTime,
       duration: 60,
       subject: payment.subject,
       status: 'confirmed',
@@ -1429,9 +1408,10 @@ async function confirmPlanPayment(reference: string): Promise<{ sessionsCreated:
     bookingIds.push(bookingId);
   }
 
-  // Calculate payment expiration date (start_date + plan duration in weeks)
-  const paymentExpiresAt = new Date(payment.startDate + 'T23:59:59+01:00');
-  paymentExpiresAt.setDate(paymentExpiresAt.getDate() + (plan.weeks * 7));
+  // Payment (and chat access) runs for the plan's weeks — or to the last
+  // session, if the second weekly slot pushes that a few days later.
+  const expiryDate = [addDays(payment.startDate, plan.weeks * 7), lastSessionDate].sort().pop()!;
+  const paymentExpiresAt = new Date(expiryDate + 'T23:59:59+01:00');
 
   // Mark payment confirmed
   await db.updatePayment(payment.id, {
@@ -1460,8 +1440,7 @@ async function confirmPlanPayment(reference: string): Promise<{ sessionsCreated:
   // daily-video-routes.tsx's join-token endpoint), not here. Falls back to
   // Jitsi (no account needed, but not recorded) only if Daily's API is
   // unreachable, so a booking is never left with no room at all.
-  const roomExpiresAt = new Date(payment.startDate + 'T23:59:59+01:00');
-  roomExpiresAt.setDate(roomExpiresAt.getDate() + (plan.weeks * 7) + 3);
+  const roomExpiresAt = new Date(addDays(expiryDate, 3) + 'T23:59:59+01:00');
   let meetLink = await createDailyRoom(payment.id, roomExpiresAt).catch((e: any) => {
     console.warn('Daily room creation failed (non-fatal, falling back to Jitsi):', e.message);
     return null;
@@ -1491,23 +1470,33 @@ async function confirmPlanPayment(reference: string): Promise<{ sessionsCreated:
   await db.updateBookingsMeetLink(bookingIds, meetLink);
   console.log(`Meet link set for payment ${payment.id} (recorded: ${recordedSessions}):`, meetLink);
 
-  // First session date, shared by the .ics invite and the optional Google
-  // Calendar sync below — both describe the same recurring series.
-  const firstDate = bookingDates[0].toISOString().split('T')[0];
+  // Every email and calendar invite links to the app's lesson page, not the
+  // raw room URL: Daily rooms are private and need a per-person token, so a
+  // bare room link from an email or calendar lands on "not allowed to join".
+  // The lesson page resolves whichever lesson in this plan is on now/next,
+  // so one link works for every session in the series.
+  const lessonLink = lessonJoinUrl(bookingIds[0]);
+  const scheduleLabel = describeWeeklySlots(slots, plan.sessions);
+  const eventSummary = `${payment.subject || 'Tutoring'} lesson — Knowledge Fons Academy`;
+  const eventDescription =
+    `${plan.name} (${plan.sessions} session${plan.sessions > 1 ? 's' : ''}).\n\n` +
+    `Join your lesson: ${lessonLink}\n` +
+    `Sign in with your Knowledge Fons Academy account and the classroom opens. It opens 30 minutes before each lesson.`;
+  // One series per weekly slot, each with its own day/time.
+  const series = slots.map((slot) => {
+    const mine = sessions.filter((s) => s.startTime === slot.time && ((Date.parse(s.date) - Date.parse(slot.date)) / 86_400_000) % 7 === 0);
+    return { startDate: slot.date, startTime: slot.time, endTime: mine[0]?.endTime ?? sessions[0].endTime, count: mine.length };
+  }).filter((s) => s.count > 0);
 
   // ── Calendar invite (.ics) — no OAuth, works with any calendar app ────────
   let calendarLink: string | null = null;
   try {
     const icsContent = buildIcsContent({
       uid: `plan-${payment.id}`,
-      summary: `Knowledge Fons Academy: ${payment.subject ?? 'Tutoring Session'}`,
-      description: `${plan.name} (${plan.sessions} sessions) — Knowledge Fons Academy. Join link: ${meetLink}`,
-      location: meetLink,
-      startDate: firstDate,
-      startTime: payment.startTime,
-      endTime,
-      sessionsPerWeek: plan.sessionsPerWeek as 1 | 2,
-      totalSessions: plan.sessions,
+      summary: eventSummary,
+      description: eventDescription,
+      location: lessonLink,
+      series,
     });
     calendarLink = await createCalendarDownloadLink(icsContent);
   } catch (icsErr: any) {
@@ -1517,26 +1506,26 @@ async function confirmPlanPayment(reference: string): Promise<{ sessionsCreated:
   // ── Google Calendar sync (optional) ────────────────────────────────────────
   // Only for tutors who've explicitly connected their own Google Calendar —
   // everyone else already got the .ics invite above, which needs no account
-  // at all. One recurring event for the whole plan, same RRULE as the .ics,
-  // so a connected tutor doesn't end up with two differently-shaped series.
+  // at all. One recurring event per weekly slot, matching the .ics.
   try {
     const hasGoogleCalendar = await kv.get(`google_calendar_tokens:${payment.tutorId}`);
     if (hasGoogleCalendar) {
-      const rrule = buildWeeklyRRule(firstDate, plan.sessionsPerWeek as 1 | 2, plan.sessions);
-      const result = await createGoogleCalendarEvent(payment.tutorId, {
-        summary: `Knowledge Fons Academy: ${payment.subject ?? 'Tutoring Session'}`,
-        description: `${plan.name} (${plan.sessions} sessions) — Knowledge Fons Academy. Join link: ${meetLink}`,
-        startDateTime: `${firstDate}T${payment.startTime}:00`,
-        endDateTime: `${firstDate}T${endTime}:00`,
-        location: meetLink,
-        recurrenceRule: rrule,
-        // createGoogleCalendarEvent adds a Google Meet link by default. Here
-        // the event already carries the real join link above, so a second,
-        // unrelated Meet link on the tutor's calendar just competed with it.
-        addMeet: false,
-      });
-      if (!result.success) {
-        console.warn(`Google Calendar sync skipped for tutor ${payment.tutorId} (non-fatal):`, result.error);
+      for (const s of series) {
+        const result = await createGoogleCalendarEvent(payment.tutorId, {
+          summary: eventSummary,
+          description: eventDescription,
+          startDateTime: `${s.startDate}T${s.startTime}:00`,
+          endDateTime: `${s.startDate}T${s.endTime}:00`,
+          location: lessonLink,
+          recurrenceRule: s.count > 1 ? buildWeeklyRRule(s.count) : undefined,
+          // createGoogleCalendarEvent adds a Google Meet link by default. The
+          // event already carries the real join link, so a second, unrelated
+          // Meet link on the tutor's calendar would just compete with it.
+          addMeet: false,
+        });
+        if (!result.success) {
+          console.warn(`Google Calendar sync skipped for tutor ${payment.tutorId} (non-fatal):`, result.error);
+        }
       }
     }
   } catch (gcalErr: any) {
@@ -1581,16 +1570,14 @@ async function confirmPlanPayment(reference: string): Promise<{ sessionsCreated:
     const dashboardLink   = 'https://app.knowledgefonsacademy.com/dashboard';
 
     // Format start date nicely — e.g. "Monday, 21 April 2026"
-    const startDateObj = new Date(payment.startDate + 'T12:00:00');
+    const startDateObj = new Date(sessions[0].date + 'T12:00:00');
     const formattedStartDate = startDateObj.toLocaleDateString('en-GB', {
       weekday: 'long', day: 'numeric', month: 'long', year: 'numeric',
     });
 
-    // Format time — e.g. "10:00 AM"
-    const [h, m] = payment.startTime.split(':').map(Number);
-    const ampm = h >= 12 ? 'PM' : 'AM';
-    const hour12 = h % 12 || 12;
-    const formattedTime = `${hour12}:${String(m).padStart(2, '0')} ${ampm}`;
+    // "4:00 PM" for a single session; "Tuesdays at 4:00 PM and Thursdays
+    // at 6:00 PM" for a weekly plan — the full pattern the family chose.
+    const formattedTime = scheduleLabel;
 
     // Email parent — sendEmail never throws on a provider-side failure (it
     // returns {success:false, error}), so the result is checked explicitly
@@ -1606,7 +1593,7 @@ async function confirmPlanPayment(reference: string): Promise<{ sessionsCreated:
         subjectLabel,
         formattedStartDate,
         formattedTime,
-        meetLink,
+        lessonLink,
         dashboardLink,
         payment.reference,
         formattedAmount,
@@ -1638,7 +1625,7 @@ async function confirmPlanPayment(reference: string): Promise<{ sessionsCreated:
         subjectLabel,
         formattedStartDate,
         formattedTime,
-        meetLink,
+        lessonLink,
         dashboardLink,
         tutorEarnings,
         calendarLink,

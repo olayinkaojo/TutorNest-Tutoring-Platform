@@ -1,0 +1,26 @@
+# Emails (and in-app notifies) tutor, parent and student about an hour
+# before every confirmed lesson — see lesson-reminders.tsx. Each run reminds
+# lessons starting 5–75 minutes from now that haven't been reminded yet, so
+# GitHub's scheduling delays shift a reminder a little rather than lose it.
+# Off-peak minutes on purpose: schedules on the hour are the most delayed.
+#
+# Uses the same SUPABASE_PROJECT_REF and CRON_SECRET secrets as
+# system-alert-checks.yml.
+
+name: Lesson reminders
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '7,17,27,37,47,57 * * * *'
+
+jobs:
+  remind:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Send due lesson reminders
+        run: >
+          curl -sf -X POST
+          "https://${{ secrets.SUPABASE_PROJECT_REF }}.supabase.co/functions/v1/make-server-cbd74580/sessions/send-reminders"
+          -H "x-cron-secret: ${{ secrets.CRON_SECRET }}"

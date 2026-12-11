@@ -212,6 +212,13 @@ export function AuthPage({ onBecomeTutor, onBecomeStudent, onTutorSignupWithData
               : 'Login or Create Account'}
           </h1>
 
+          {/* Arrived from a lesson link in an email or calendar invite */}
+          {!isStaffMode && typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('reason') === 'lesson' && (
+            <div className="mb-5 rounded-lg border border-purple-200 bg-purple-50 px-4 py-3 text-sm text-purple-900 text-center">
+              Sign in to join your lesson. You'll go straight to the classroom afterwards.
+            </div>
+          )}
+
           {/* Staff mode indicator */}
           {isStaffMode && (
             <Alert className="mb-4 bg-amber-50 border-amber-200">

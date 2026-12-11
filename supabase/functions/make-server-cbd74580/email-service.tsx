@@ -257,8 +257,15 @@ export const emailTemplates = {
   }),
 
   // Session reminder email — world-class
-  sessionReminder: (name: string, otherParty: string, date: string, time: string, roomLink: string) => ({
-    subject: `Reminder: Your session with ${otherParty} starts in 1 hour`,
+  sessionReminder: (
+    name: string,
+    otherParty: string,
+    date: string,
+    time: string,
+    roomLink: string,
+    opts: { subject?: string; isTutor?: boolean } = {},
+  ) => ({
+    subject: `Reminder: your ${opts.subject ? `${opts.subject} ` : ''}lesson with ${otherParty} starts at ${time}`,
     html: `
       <!DOCTYPE html>
       <html lang="en">
@@ -274,14 +281,15 @@ export const emailTemplates = {
             </tr>
             <tr>
               <td style="background:#f59e0b;padding:14px 40px;text-align:center;">
-                <p style="margin:0;color:#ffffff;font-size:15px;font-weight:600;">&#128276; &nbsp;Session Reminder — Starting in 1 Hour</p>
+                <p style="margin:0;color:#ffffff;font-size:15px;font-weight:600;">&#128276; &nbsp;Lesson Reminder — Starting in About an Hour</p>
               </td>
             </tr>
             <tr>
               <td style="padding:36px 40px;">
                 <p style="margin:0 0 8px;font-size:16px;color:#1e1b4b;">Hi ${name},</p>
                 <p style="margin:0 0 24px;font-size:15px;color:#374151;line-height:1.6;">
-                  Your tutoring session with <strong>${otherParty}</strong> is starting in <strong>1 hour</strong>. Get ready!
+                  Your ${opts.subject ? `<strong>${opts.subject}</strong> ` : ''}lesson with <strong>${otherParty}</strong> starts at <strong>${time}</strong>, in about an hour.
+                  ${opts.isTutor ? 'Please be in the classroom a few minutes early.' : 'Find a quiet spot with a good internet connection, and have books and a pen ready.'}
                 </p>
                 <table width="100%" cellpadding="0" cellspacing="0" style="background:#fefce8;border:1px solid #fef08a;border-radius:8px;margin-bottom:24px;">
                   <tr><td style="padding:24px;">
@@ -304,13 +312,13 @@ export const emailTemplates = {
                 </table>
                 <table width="100%" cellpadding="0" cellspacing="0" style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;margin-bottom:24px;">
                   <tr><td style="padding:20px 24px;text-align:center;">
-                    <p style="margin:0 0 16px;font-size:14px;color:#374151;">Click below to join your virtual classroom</p>
+                    <p style="margin:0 0 16px;font-size:14px;color:#374151;">The classroom opens 30 minutes before the lesson. Sign in with your Knowledge Fons Academy account when asked.</p>
                     <a href="${roomLink}" style="display:inline-block;background:#1d4ed8;color:#ffffff;font-size:15px;font-weight:600;padding:14px 32px;border-radius:8px;text-decoration:none;">
-                      &#127909; &nbsp;Join Session Now
+                      &#127909; &nbsp;${opts.isTutor ? 'Start Lesson' : 'Join Lesson'}
                     </a>
                   </td></tr>
                 </table>
-                <p style="font-size:14px;color:#374151;">Best of luck,<br><strong>The Knowledge Fons Academy Team</strong></p>
+                <p style="font-size:14px;color:#374151;">See you in class,<br><strong>The Knowledge Fons Academy Team</strong></p>
               </td>
             </tr>
             <tr>
@@ -912,7 +920,7 @@ export const emailTemplates = {
                         <td style="padding:6px 0;font-size:14px;color:#111827;font-weight:600;">${startDate}</td>
                       </tr>
                       <tr>
-                        <td style="padding:6px 0;font-size:14px;color:#6b7280;">Session Time</td>
+                        <td style="padding:6px 0;font-size:14px;color:#6b7280;">Schedule</td>
                         <td style="padding:6px 0;font-size:14px;color:#111827;font-weight:600;">${sessionTime} (Nigeria Time)</td>
                       </tr>
                       <tr>
@@ -928,10 +936,12 @@ export const emailTemplates = {
                   <tr><td style="padding:20px 24px;">
                     <p style="margin:0 0 8px;font-size:13px;font-weight:700;color:#1d4ed8;text-transform:uppercase;letter-spacing:0.8px;">Virtual Classroom Link</p>
                     <p style="margin:0 0 16px;font-size:14px;color:#374151;line-height:1.5;">
-                      All sessions will take place online. Use the same link for every session — share it with ${studentName} before the first class.
+                      All lessons take place online, and this one link works for every lesson in the plan.
+                      Click it at lesson time and sign in with your Knowledge Fons Academy account. The classroom opens 30 minutes before each lesson.
+                      You can also join from the <strong>Join</strong> button on your dashboard.
                     </p>
                     <a href="${meetLink}" style="display:inline-block;background:#1d4ed8;color:#ffffff;font-size:14px;font-weight:600;padding:12px 24px;border-radius:6px;text-decoration:none;">
-                      &#127909; &nbsp;Join Virtual Classroom
+                      &#127909; &nbsp;Join Lesson
                     </a>
                     <p style="margin:12px 0 0;font-size:12px;color:#6b7280;word-break:break-all;">${meetLink}</p>
                   </td></tr>
@@ -960,7 +970,7 @@ export const emailTemplates = {
                       <li>Ensure ${studentName} has a stable internet connection and a quiet space.</li>
                       <li>Have relevant textbooks or worksheets ready before each session.</li>
                       <li>Sessions should begin promptly at the scheduled time.</li>
-                      <li>Session reminders will be sent 1 hour before each class.</li>
+                      <li>We'll email you a reminder with the join link about an hour before every lesson.</li>
                     </ul>
                   </td></tr>
                 </table>
@@ -1068,7 +1078,7 @@ export const emailTemplates = {
                         <td style="padding:6px 0;font-size:14px;color:#111827;font-weight:600;">${startDate}</td>
                       </tr>
                       <tr>
-                        <td style="padding:6px 0;font-size:14px;color:#6b7280;">Session Time</td>
+                        <td style="padding:6px 0;font-size:14px;color:#6b7280;">Schedule</td>
                         <td style="padding:6px 0;font-size:14px;color:#111827;font-weight:600;">${sessionTime} (Nigeria Time)</td>
                       </tr>
                       <tr>
@@ -1095,10 +1105,11 @@ export const emailTemplates = {
                   <tr><td style="padding:20px 24px;">
                     <p style="margin:0 0 8px;font-size:13px;font-weight:700;color:#1d4ed8;text-transform:uppercase;letter-spacing:0.8px;">Virtual Classroom Link</p>
                     <p style="margin:0 0 16px;font-size:14px;color:#374151;line-height:1.5;">
-                      Use this link to host all sessions for this booking. Share it with the student if needed.
+                      This one link opens the classroom for every lesson in this booking. Sign in with your tutor account; it opens 30 minutes before each lesson.
+                      The family has the same link, so there is nothing to share.
                     </p>
                     <a href="${meetLink}" style="display:inline-block;background:#1d4ed8;color:#ffffff;font-size:14px;font-weight:600;padding:12px 24px;border-radius:6px;text-decoration:none;">
-                      &#127909; &nbsp;Open Virtual Classroom
+                      &#127909; &nbsp;Start Lesson
                     </a>
                     <p style="margin:12px 0 0;font-size:12px;color:#6b7280;word-break:break-all;">${meetLink}</p>
                   </td></tr>

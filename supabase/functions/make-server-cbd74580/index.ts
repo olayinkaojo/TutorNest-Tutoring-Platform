@@ -20,6 +20,7 @@ import reviewsDisputesRoutes from './reviews-disputes-routes.tsx';
 import subscriptionsRoutes from './subscriptions-routes.tsx';
 import googleCalendarRoutes from './google-calendar-routes.tsx';
 import calendarIcsRoutes from './calendar-ics.tsx';
+import lessonReminderRoutes from './lesson-reminders.tsx';
 import dailyVideoRoutes from './daily-video-routes.tsx';
 import couponsCreditsRoutes from './coupons-credits-routes.tsx';
 import taxInvoicingRoutes from './tax-invoicing-routes.tsx';
@@ -423,6 +424,7 @@ googleCalendarRoutes(app, getSupabaseClient);
 
 // OAuth-free calendar invites (.ics) — see calendar-ics.tsx for why.
 app.route('/', calendarIcsRoutes);
+app.route('/', lessonReminderRoutes);
 
 // Daily.co embedded video + cloud recording — replaces Google Meet/Jitsi.
 dailyVideoRoutes(app, getUserId);

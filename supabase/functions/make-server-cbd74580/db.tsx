@@ -227,6 +227,63 @@ export async function getBookingsByStudentId(studentId: string): Promise<Booking
   }));
 }
 
+/** Confirmed sessions on the given dates (YYYY-MM-DD) — used by the lesson reminder job. */
+export async function getConfirmedBookingsOnDates(dates: string[]): Promise<BookingRow[]> {
+  const { data, error } = await db()
+    .from('bookings')
+    .select('*')
+    .in('date', dates)
+    .eq('status', 'confirmed');
+  if (error) throw new Error(error.message);
+  return (data ?? []).map((row) => ({
+    id: row.id,
+    paymentId: row.payment_id,
+    planType: row.plan_type,
+    sessionNumber: row.session_number,
+    totalSessions: row.total_sessions,
+    tutorId: row.tutor_id,
+    studentId: row.student_id,
+    userId: row.user_id,
+    date: row.date,
+    startTime: row.start_time,
+    endTime: row.end_time,
+    duration: row.duration,
+    subject: row.subject,
+    status: row.status,
+    paymentStatus: row.payment_status,
+    meetLink: row.meet_link ?? undefined,
+  }));
+}
+
+/** Every session created by one plan payment, in date/time order. */
+export async function getBookingsByPaymentId(paymentId: string): Promise<BookingRow[]> {
+  const { data, error } = await db()
+    .from('bookings')
+    .select('*')
+    .eq('payment_id', paymentId)
+    .order('date', { ascending: true })
+    .order('start_time', { ascending: true });
+  if (error) throw new Error(error.message);
+  return (data ?? []).map((row) => ({
+    id: row.id,
+    paymentId: row.payment_id,
+    planType: row.plan_type,
+    sessionNumber: row.session_number,
+    totalSessions: row.total_sessions,
+    tutorId: row.tutor_id,
+    studentId: row.student_id,
+    userId: row.user_id,
+    date: row.date,
+    startTime: row.start_time,
+    endTime: row.end_time,
+    duration: row.duration,
+    subject: row.subject,
+    status: row.status,
+    paymentStatus: row.payment_status,
+    meetLink: row.meet_link ?? undefined,
+  }));
+}
+
 /** Get a single booking by ID from the database. */
 export async function getBooking(bookingId: string): Promise<BookingRow | null> {
   const { data, error } = await db()

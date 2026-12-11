@@ -1,5 +1,6 @@
 import type { Session } from '@supabase/supabase-js';
-import { Navigate, Route, Routes } from 'react-router-dom';
+import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { rememberReturnTo } from '../utils/returnTo';
 import ErrorBoundary from '../components/ErrorBoundary';
 import { AuthPage } from '../components/AuthPage';
 import { LandingPage } from '../components/LandingPage';
@@ -146,7 +147,16 @@ export function PublicAuthRoutes({
           </ErrorBoundary>
         }
       />
+      <Route path="/lesson/:bookingId" element={<LessonSignInRedirect />} />
       <Route path="*" element={<Navigate to="/auth" replace />} />
     </Routes>
   );
+}
+
+// A lesson link opened while signed out: remember it, then sign in. App.tsx
+// sends them back to the lesson once they're in.
+function LessonSignInRedirect() {
+  const location = useLocation();
+  rememberReturnTo(location.pathname);
+  return <Navigate to="/auth?reason=lesson" replace />;
 }

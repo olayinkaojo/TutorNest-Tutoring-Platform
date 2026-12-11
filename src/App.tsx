@@ -11,6 +11,7 @@ import { useInactivityTimeout } from './hooks/useInactivityTimeout';
 import { PublicAuthRoutes } from './routes/PublicAuthRoutes';
 import { RoleSetupRoutes } from './routes/RoleSetupRoutes';
 import { AuthenticatedAppRoutes } from './routes/AuthenticatedAppRoutes';
+import { consumeReturnTo } from './utils/returnTo';
 import type { SignupData, UserProfile } from './routes/types';
 
 const supabase = getSupabaseClient();
@@ -175,6 +176,16 @@ export default function App() {
       if (location.pathname !== '/select-role' && location.pathname !== '/become-tutor') {
         navigateTo('/select-role', { replace: true });
       }
+      return;
+    }
+
+    // Lesson links from emails/calendar invites open their own page, and a
+    // visitor who had to sign in first is sent back to the lesson they
+    // clicked rather than to the dashboard.
+    if (location.pathname.startsWith('/lesson/')) return;
+    const returnTo = consumeReturnTo();
+    if (returnTo) {
+      navigateTo(returnTo, { replace: true });
       return;
     }
 

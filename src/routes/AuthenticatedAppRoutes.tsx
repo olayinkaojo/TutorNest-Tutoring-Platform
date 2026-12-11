@@ -11,6 +11,7 @@ import type { NavigateTo, SignupData, UserProfile } from './types';
 const AdminDashboard = lazy(() => import('../components/AdminDashboard').then(m => ({ default: m.AdminDashboard })));
 const ParentDashboard = lazy(() => import('../components/ParentDashboard').then(m => ({ default: m.ParentDashboard })));
 const StudentDashboard = lazy(() => import('../components/StudentDashboard').then(m => ({ default: m.StudentDashboard })));
+const LessonJoinPage = lazy(() => import('../components/LessonJoinPage').then(m => ({ default: m.LessonJoinPage })));
 const TutorDashboard = lazy(() => import('../components/TutorDashboard').then(m => ({ default: m.TutorDashboard })));
 
 interface AuthenticatedAppRoutesProps {
@@ -166,6 +167,16 @@ export function AuthenticatedAppRoutes({
       <Route path="/privacy" element={<ErrorBoundary><PrivacyPolicy /></ErrorBoundary>} />
       <Route path="/privacy-policy" element={<Navigate to="/privacy" replace />} />
       <Route path="/feedback" element={<ErrorBoundary><FeedbackPage /></ErrorBoundary>} />
+      <Route
+        path="/lesson/:bookingId"
+        element={
+          <ErrorBoundary>
+            <Suspense fallback={null}>
+              <LessonJoinPage session={session} dashboardPath={buildDashboardPath(profile.role)} />
+            </Suspense>
+          </ErrorBoundary>
+        }
+      />
       <Route
         path="/dashboard/:role"
         element={

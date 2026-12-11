@@ -19,10 +19,6 @@ import * as kv from './kv_store.tsx';
 
 const app = new Hono();
 
-const WEEKDAY_ICS: Record<number, string> = {
-  0: 'SU', 1: 'MO', 2: 'TU', 3: 'WE', 4: 'TH', 5: 'FR', 6: 'SA',
-};
-
 /** Escapes TEXT-type values per RFC 5545 (commas, semicolons, newlines, backslashes). */
 function escapeIcsText(value: string): string {
   return value
@@ -42,48 +38,38 @@ function toIcsUtcNow(): string {
   return new Date().toISOString().replace(/[-:]/g, '').split('.')[0] + 'Z';
 }
 
+export interface IcsWeeklySeries {
+  startDate: string; // YYYY-MM-DD, first session of this weekly slot
+  startTime: string; // HH:MM, WAT
+  endTime: string;   // HH:MM, WAT
+  count: number;     // sessions in this series
+}
+
 export interface IcsSeriesOptions {
   uid: string;
   summary: string;
   description: string;
-  location: string; // the join link (Jitsi today, Daily.co once wired in)
-  startDate: string; // YYYY-MM-DD, first session
-  startTime: string; // HH:MM, WAT
-  endTime: string;   // HH:MM, WAT
-  sessionsPerWeek: 1 | 2;
-  totalSessions: number;
+  location: string; // the app's lesson link — never a raw private room URL
+  /** One entry per weekly slot: once-weekly plans have one, twice-weekly two
+   *  (each with its own day and time, so they can't share one RRULE). */
+  series: IcsWeeklySeries[];
 }
 
 /**
- * RFC 5545 RRULE value (no "RRULE:" prefix) for "the same tutoring slot,
- * every week, for N sessions" — shared between the .ics invite below and
- * the optional Google Calendar sync (google-calendar-routes.tsx), so a
- * tutor who also connects Google Calendar gets one recurring event that
- * matches the .ics everyone gets, not a second, differently-shaped series.
+ * RFC 5545 RRULE value (no "RRULE:" prefix) for "this slot, every week, N
+ * times". The weekday comes from DTSTART, so no BYDAY is needed. Shared with
+ * the optional Google Calendar sync so both describe the same series.
  */
-export function buildWeeklyRRule(startDate: string, sessionsPerWeek: 1 | 2, totalSessions: number): string {
-  const startDateObj = new Date(startDate + 'T12:00:00+01:00');
-  const startDay = WEEKDAY_ICS[startDateObj.getDay()];
-
-  let byDay = startDay;
-  if (sessionsPerWeek === 2) {
-    const secondDateObj = new Date(startDateObj);
-    secondDateObj.setDate(secondDateObj.getDate() + 3);
-    byDay = `${startDay},${WEEKDAY_ICS[secondDateObj.getDay()]}`;
-  }
-
-  return `FREQ=WEEKLY;BYDAY=${byDay};COUNT=${totalSessions}`;
+export function buildWeeklyRRule(count: number): string {
+  return `FREQ=WEEKLY;COUNT=${count}`;
 }
 
 /**
- * Builds a single recurring VEVENT covering the whole plan (all weekly
- * sessions as one calendar entry, matching how a real calendar app should
- * represent "the same tutoring slot, every week" — not one invite per
- * session).
+ * Builds the invite: one recurring VEVENT per weekly slot (how a calendar
+ * app should represent "the same lesson, every week" — not one invite per
+ * session), all in a single .ics so one click adds the whole plan.
  */
 export function buildIcsContent(opts: IcsSeriesOptions): string {
-  const rrule = buildWeeklyRRule(opts.startDate, opts.sessionsPerWeek, opts.totalSessions);
-
   const lines = [
     'BEGIN:VCALENDAR',
     'VERSION:2.0',
@@ -99,19 +85,28 @@ export function buildIcsContent(opts: IcsSeriesOptions): string {
     'TZNAME:WAT',
     'END:STANDARD',
     'END:VTIMEZONE',
-    'BEGIN:VEVENT',
-    `UID:${opts.uid}@knowledgefonsacademy.com`,
-    `DTSTAMP:${toIcsUtcNow()}`,
-    `DTSTART;TZID=Africa/Lagos:${toIcsLocal(opts.startDate, opts.startTime)}`,
-    `DTEND;TZID=Africa/Lagos:${toIcsLocal(opts.startDate, opts.endTime)}`,
-    `RRULE:${rrule}`,
-    `SUMMARY:${escapeIcsText(opts.summary)}`,
-    `DESCRIPTION:${escapeIcsText(opts.description)}`,
-    `LOCATION:${escapeIcsText(opts.location)}`,
-    'END:VEVENT',
-    'END:VCALENDAR',
   ];
-
+  opts.series.forEach((s, i) => {
+    lines.push(
+      'BEGIN:VEVENT',
+      `UID:${opts.uid}${i ? `-${i + 1}` : ''}@knowledgefonsacademy.com`,
+      `DTSTAMP:${toIcsUtcNow()}`,
+      `DTSTART;TZID=Africa/Lagos:${toIcsLocal(s.startDate, s.startTime)}`,
+      `DTEND;TZID=Africa/Lagos:${toIcsLocal(s.startDate, s.endTime)}`,
+      ...(s.count > 1 ? [`RRULE:${buildWeeklyRRule(s.count)}`] : []),
+      `SUMMARY:${escapeIcsText(opts.summary)}`,
+      `DESCRIPTION:${escapeIcsText(opts.description)}`,
+      `LOCATION:${escapeIcsText(opts.location)}`,
+      `URL:${opts.location}`,
+      'BEGIN:VALARM',
+      'TRIGGER:-PT30M',
+      'ACTION:DISPLAY',
+      `DESCRIPTION:${escapeIcsText(opts.summary)} starts in 30 minutes`,
+      'END:VALARM',
+      'END:VEVENT',
+    );
+  });
+  lines.push('END:VCALENDAR');
   return lines.join('\r\n');
 }
 

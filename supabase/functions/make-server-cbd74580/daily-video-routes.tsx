@@ -171,6 +171,80 @@ async function createMeetingToken(
 }
 
 export default function dailyVideoRoutes(mainApp: Hono, getUserId: (token: string | null) => Promise<string | null>) {
+  // ── Lesson page: which lesson a join link should open right now ──────────
+  // Emails and calendar invites carry one link per plan (/lesson/<bookingId>,
+  // any booking in the plan). This resolves it to the lesson that's live or
+  // next, and says whether its classroom is open yet: from 30 minutes before
+  // the start until the scheduled end.
+  app.get('/make-server-cbd74580/sessions/:bookingId/lesson', async (c) => {
+    try {
+      const accessToken = c.req.header('Authorization')?.split(' ')[1];
+      const userId = await getUserId(accessToken ?? null);
+      if (!userId) return c.json({ error: 'Unauthorized' }, 401);
+
+      const booking = await db.getBooking(c.req.param('bookingId'));
+      if (!booking) return c.json({ error: 'We couldn’t find this lesson. It may have been cancelled.' }, 404);
+
+      const role = booking.tutorId === userId ? 'tutor'
+        : booking.studentId === userId ? 'student'
+        : booking.userId === userId ? 'parent'
+        : null;
+      if (!role) return c.json({ error: 'This lesson link belongs to a different account. Sign out and sign in with the account the lesson was booked on.' }, 403);
+
+      const siblings = (booking.paymentId ? await db.getBookingsByPaymentId(booking.paymentId) : [booking])
+        .filter((b) => b.status !== 'cancelled');
+      const at = (date: string, time: string) => Date.parse(`${date}T${time}:00+01:00`);
+      const now = Date.now();
+      const OPEN_EARLY_MS = 30 * 60_000;
+
+      const current = siblings.find((b) => at(b.date, b.endTime) > now) ?? null;
+      const resolveName = async (id: string, child = false): Promise<string | null> => {
+        const p: any = (await db.getProfile(id).catch(() => null))
+          ?? (await kv.get(`user:${id}`))
+          ?? (child ? await kv.get(`child:${id}`) : null);
+        return p?.fullName || p?.full_name || p?.name
+          || (p?.firstName ? `${p.firstName} ${p.lastName ?? ''}`.trim() : null) || null;
+      };
+      const [tutorName, studentName] = await Promise.all([
+        resolveName(booking.tutorId),
+        resolveName(booking.studentId, true),
+      ]);
+
+      const describe = (b: typeof booking) => ({
+        bookingId: b.id,
+        date: b.date,
+        startTime: b.startTime,
+        endTime: b.endTime,
+        sessionNumber: b.sessionNumber,
+      });
+
+      let status: 'open' | 'upcoming' | 'finished' = 'finished';
+      let opensAt: string | null = null;
+      if (current) {
+        const opens = at(current.date, current.startTime) - OPEN_EARLY_MS;
+        status = now >= opens ? 'open' : 'upcoming';
+        opensAt = new Date(opens).toISOString();
+      }
+      const upcoming = siblings.filter((b) => at(b.date, b.endTime) > now).slice(current ? 1 : 0, (current ? 1 : 0) + 3);
+
+      return c.json({
+        role,
+        status,
+        opensAt,
+        serverNow: new Date(now).toISOString(),
+        subject: booking.subject,
+        tutorName,
+        studentName,
+        totalSessions: booking.totalSessions || siblings.length,
+        lesson: current ? describe(current) : null,
+        nextLessons: upcoming.map(describe),
+      });
+    } catch (error: any) {
+      console.error('Error resolving lesson:', error);
+      return c.json({ error: 'Couldn’t load this lesson. Please try again.' }, 500);
+    }
+  });
+
   // ── Join a session: returns a fresh, short-lived room URL for this user ───
   app.post('/make-server-cbd74580/sessions/:bookingId/join-token', async (c) => {
     try {

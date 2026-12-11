@@ -4,7 +4,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle, CardFooter }
 
 import { Badge } from './ui/badge';
 import { Alert, AlertDescription } from './ui/alert';
-import { Check, Calendar, Clock, TrendingUp, Loader2, AlertCircle, CheckCircle } from 'lucide-react';
+import { Check, Calendar, Clock, TrendingUp, Loader2, AlertCircle, CheckCircle, ArrowLeft } from 'lucide-react';
 import { projectId, publicAnonKey } from '../utils/supabase/info';
 import { formatRawTimeWAT, WAT_TIMEZONE } from '../utils/timezone';
 import { trackPurchase } from '../utils/analytics';
@@ -90,6 +90,26 @@ function formatNaira(amount: number): string {
   return `₦${amount.toLocaleString('en-NG')}`;
 }
 
+type Plan = typeof PLANS[number];
+interface SecondSlot { date: string; time: string }
+
+// Plain YYYY-MM-DD arithmetic at noon UTC — never shifts a day in WAT.
+function addDays(date: string, days: number): string {
+  const d = new Date(date + 'T12:00:00Z');
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+function weekdayName(date: string, style: 'long' | 'short' = 'long'): string {
+  return new Date(date + 'T12:00:00Z').toLocaleDateString('en-GB', { weekday: style, timeZone: 'UTC' });
+}
+function fmt12(time: string): string {
+  const [h, m] = time.split(':').map(Number);
+  return `${h % 12 || 12}:${String(m).padStart(2, '0')} ${h >= 12 ? 'PM' : 'AM'}`;
+}
+function shortDate(date: string): string {
+  return new Date(date + 'T12:00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+}
+
 export function BookSessionWithPayment({
   session,
   tutorId,
@@ -106,6 +126,54 @@ export function BookSessionWithPayment({
   const [error, setError] = useState('');
   const [success, setSuccess] = useState<{ sessions: number; planName: string } | null>(null);
   const [showPlans, setShowPlans] = useState(false);
+
+  // Twice-weekly plans: the family picks the second weekly lesson (day +
+  // time) from the tutor's real availability before paying. It used to be
+  // set automatically to "3 days after the first, same time".
+  const [pendingPlan, setPendingPlan] = useState<Plan | null>(null);
+  const [secondDate, setSecondDate] = useState<string>('');
+  const [secondTime, setSecondTime] = useState<string>('');
+  const [secondSlots, setSecondSlots] = useState<string[]>([]);
+  const [loadingSecond, setLoadingSecond] = useState(false);
+  const [secondError, setSecondError] = useState('');
+  const [bookedSchedule, setBookedSchedule] = useState<string>('');
+
+  const firstWeekday = weekdayName(startDate);
+  const dayOptions = [1, 2, 3, 4, 5, 6].map((offset) => addDays(startDate, offset));
+
+  useEffect(() => {
+    if (!pendingPlan || !secondDate) return;
+    let cancelled = false;
+    setLoadingSecond(true);
+    setSecondError('');
+    setSecondSlots([]);
+    setSecondTime('');
+    (async () => {
+      try {
+        const res = await fetch(
+          `https://${projectId}.supabase.co/functions/v1/make-server-cbd74580/tutors/${tutorId}/availability?date=${secondDate}&studentId=${studentId}`,
+          { headers: { Authorization: `Bearer ${session.access_token}` } },
+        );
+        if (!res.ok) throw new Error();
+        const data = await res.json();
+        const times = (Array.isArray(data.slots) ? data.slots : [])
+          .filter((sl: any) => sl.available && !sl.blocked)
+          .map((sl: any) => sl.time as string);
+        if (!cancelled) setSecondSlots(times);
+      } catch {
+        if (!cancelled) setSecondError('Couldn’t load the tutor’s times for that day. Please try again.');
+      } finally {
+        if (!cancelled) setLoadingSecond(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [pendingPlan, secondDate, tutorId, studentId, session.access_token]);
+
+  const describeSchedule = (plan: Plan, second?: SecondSlot): string => {
+    if (plan.sessions === 1) return '';
+    const first = `${weekdayName(startDate)}s at ${fmt12(startTime)}`;
+    return second ? `${first} and ${weekdayName(second.date)}s at ${fmt12(second.time)}` : first;
+  };
 
   useEffect(() => {
     const frame = requestAnimationFrame(() => setShowPlans(true));
@@ -139,7 +207,12 @@ export function BookSessionWithPayment({
     setSuccess({ sessions: confirmData.sessionsCreated, planName });
   };
 
-  const handleSelectPlan = async (plan: typeof PLANS[number]) => {
+  const handleSelectPlan = async (plan: Plan, second?: SecondSlot) => {
+    if (plan.sessionsPerWeek === 2 && !second) {
+      setError('');
+      setPendingPlan(plan);
+      return;
+    }
     setError('');
     setProcessing(plan.id);
 
@@ -161,6 +234,7 @@ export function BookSessionWithPayment({
             startTime,
             subject: subject ?? '',
             email: session.user.email,
+            ...(second ? { secondDate: second.date, secondTime: second.time } : {}),
           }),
         }
       );
@@ -244,6 +318,7 @@ export function BookSessionWithPayment({
         return;
       }
 
+      setBookedSchedule(describeSchedule(plan, second));
       await confirmPayment(successTxRef, plan.name, plan);
     } catch (err: any) {
       console.error('Payment error:', err);
@@ -269,10 +344,13 @@ export function BookSessionWithPayment({
           <p className="text-sm text-gray-500">
             Starting <strong>{new Date(startDate + 'T12:00:00+01:00').toLocaleDateString('en-GB', { timeZone: WAT_TIMEZONE, weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</strong> at <strong>{formatRawTimeWAT(startTime)}</strong>
           </p>
+          {bookedSchedule && (
+            <p className="text-sm text-gray-700">Every week: <strong>{bookedSchedule}</strong></p>
+          )}
           <Alert className="bg-blue-50 border-blue-200 text-left">
             <AlertCircle className="h-4 w-4 text-blue-600" />
             <AlertDescription className="text-blue-800 text-sm">
-              A confirmation email with your virtual classroom link has been sent to you and your tutor.
+              A confirmation email with your lesson link has been sent to you and your tutor. Join each lesson from that link or the Join button on your dashboard.
             </AlertDescription>
           </Alert>
 
@@ -339,6 +417,93 @@ export function BookSessionWithPayment({
           </Alert>
         )}
 
+        {pendingPlan ? (
+          <div className="space-y-4">
+            <button
+              type="button"
+              onClick={() => { setPendingPlan(null); setSecondDate(''); setSecondTime(''); }}
+              disabled={!!processing}
+              className="inline-flex items-center gap-1.5 text-sm text-gray-600 hover:text-gray-900"
+            >
+              <ArrowLeft className="w-4 h-4" /> Back to plans
+            </button>
+
+            <div>
+              <h3 className="text-lg font-semibold text-gray-900">Choose your second weekly lesson</h3>
+              <p className="text-sm text-gray-600 mt-1">
+                <strong>{pendingPlan.name}</strong> is two lessons a week. Your first is every <strong>{firstWeekday} at {fmt12(startTime)}</strong>.
+                Pick the day and time for the second one. Times are Nigeria time.
+              </p>
+            </div>
+
+            <div>
+              <div className="text-xs font-medium text-gray-500 uppercase tracking-wide mb-2">Day</div>
+              <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
+                {dayOptions.map((d) => (
+                  <button
+                    key={d}
+                    type="button"
+                    id={`second-day-${d}`}
+                    onClick={() => setSecondDate(d)}
+                    className={`rounded-lg border-2 px-2 py-2 text-center transition-colors ${secondDate === d ? 'border-[#625d9c] bg-purple-50' : 'border-gray-200 hover:border-purple-300'}`}
+                  >
+                    <div className="text-sm font-semibold">{weekdayName(d, 'short')}</div>
+                    <div className="text-[11px] text-gray-500">from {shortDate(d)}</div>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {secondDate && (
+              <div>
+                <div className="text-xs font-medium text-gray-500 uppercase tracking-wide mb-2">
+                  Time on {weekdayName(secondDate)}s
+                </div>
+                {loadingSecond ? (
+                  <div className="flex items-center gap-2 text-sm text-gray-500 py-4"><Loader2 className="w-4 h-4 animate-spin" /> Loading the tutor’s free times…</div>
+                ) : secondError ? (
+                  <Alert variant="destructive"><AlertCircle className="h-4 w-4" /><AlertDescription>{secondError}</AlertDescription></Alert>
+                ) : secondSlots.length === 0 ? (
+                  <p className="text-sm text-gray-500 py-3">{tutorName} has no free times on {weekdayName(secondDate)}s. Try another day.</p>
+                ) : (
+                  <div className="grid grid-cols-3 sm:grid-cols-5 gap-2 max-h-48 overflow-y-auto">
+                    {secondSlots.map((t) => (
+                      <button
+                        key={t}
+                        type="button"
+                        onClick={() => setSecondTime(t)}
+                        className={`rounded-lg border-2 p-2 text-xs font-medium transition-colors ${secondTime === t ? 'border-[#625d9c] bg-purple-50 text-purple-900' : 'border-gray-200 hover:border-purple-300'}`}
+                      >
+                        {fmt12(t)}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {secondDate && secondTime && (
+              <div className="rounded-lg border-2 border-[#625d9c] bg-purple-50/50 p-4 space-y-1 text-sm">
+                <div className="font-semibold text-gray-900">Your weekly schedule</div>
+                <div className="text-gray-700">Every <strong>{firstWeekday} at {fmt12(startTime)}</strong> and <strong>{weekdayName(secondDate)} at {fmt12(secondTime)}</strong></div>
+                <div className="text-gray-500">
+                  {pendingPlan.sessions} lessons over {pendingPlan.weeks} weeks, starting {weekdayName(startDate)} {shortDate(startDate)}
+                </div>
+              </div>
+            )}
+
+            <Button
+              className="w-full h-11 text-white"
+              style={{ backgroundColor: '#625d9c' }}
+              disabled={!secondDate || !secondTime || !!processing}
+              onClick={() => handleSelectPlan(pendingPlan, { date: secondDate, time: secondTime })}
+            >
+              {processing === pendingPlan.id
+                ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" /> Processing...</>
+                : `Continue to payment · ${formatNaira(pendingPlan.price)}`}
+            </Button>
+          </div>
+        ) : (<>
         {/* Value-prop banner */}
         <div className="mb-4 p-3 bg-purple-50 border border-purple-200 rounded-lg text-center">
           <p className="text-sm text-purple-800">
@@ -402,7 +567,9 @@ export function BookSessionWithPayment({
                         <div className="text-[11px] sm:text-xs leading-relaxed">
                         <div className="font-semibold">{plan.sessions} Session{plan.sessions > 1 ? 's' : ''}</div>
                         <div className="text-muted-foreground">
-                          {plan.sessionsPerWeek}× weekly{plan.weeks > 1 ? ` • ${plan.weeks} weeks` : ''}
+                          {plan.sessionsPerWeek === 2
+                            ? `2× weekly — you pick both days${plan.weeks > 1 ? ` • ${plan.weeks} weeks` : ''}`
+                            : `${plan.sessionsPerWeek}× weekly${plan.weeks > 1 ? ` • ${plan.weeks} weeks` : ''}`}
                         </div>
                       </div>
                     </div>
@@ -450,6 +617,8 @@ export function BookSessionWithPayment({
                   >
                     {isProcessing ? (
                       <><Loader2 className="w-4 h-4 mr-2 animate-spin" /> Processing...</>
+                    ) : plan.sessionsPerWeek === 2 ? (
+                      'Choose 2nd weekly lesson →'
                     ) : (
                       `Pay ${formatNaira(plan.price)}`
                     )}
@@ -466,6 +635,7 @@ export function BookSessionWithPayment({
           <span className="inline-flex items-center gap-1.5"><Check className="w-3.5 h-3.5 text-[#5d9827]" /> NGN pricing</span>
           <span className="inline-flex items-center gap-1.5"><Check className="w-3.5 h-3.5 text-[#5d9827]" /> Instant scheduling</span>
         </div>
+        </>)}
 
         <div className="flex justify-center pt-1">
           <Button variant="ghost" onClick={onCancel} disabled={!!processing}>Cancel</Button>
