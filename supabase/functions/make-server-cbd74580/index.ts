@@ -49,6 +49,7 @@ import { analyticsRoutes } from './analytics-routes.tsx';
 import { sessionAssignmentRoutes } from './session-assignment-routes.tsx';
 import paymentRoutes from './payment-routes.tsx';
 import { getProfile } from './db.tsx';
+import { DEPLOY_SHA as BUILD_SHA } from './deploy-version.ts';
 import payoutsComplete from './payouts-complete.tsx';
 import { tutorProfileRoutes } from './tutor-profile-routes.tsx';
 import invoiceRoutes from './invoice-routes.tsx';
@@ -175,7 +176,7 @@ app.get(`${ROUTE_PREFIX}/health`, (c) =>
   c.json({
     ok: true,
     service: 'make-server-cbd74580',
-    version: Deno.env.get('DEPLOY_SHA') ?? Deno.env.get('GIT_SHA') ?? 'dev',
+    version: (BUILD_SHA !== 'dev' ? BUILD_SHA : null) ?? Deno.env.get('DEPLOY_SHA') ?? Deno.env.get('GIT_SHA') ?? 'dev',
     time: new Date().toISOString(),
   }),
 );

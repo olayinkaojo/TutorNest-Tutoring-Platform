@@ -3,7 +3,7 @@
 # Enable after configuring GitHub:
 #   Repository variable: SUPABASE_EDGE_DEPLOY = true
 #   Repository secrets:  SUPABASE_ACCESS_TOKEN, SUPABASE_PROJECT_REF (project ref from Dashboard → Settings → General)
-# Optional:
+# Optional (needs the token to also have "Edge function secrets: Read and write"):
 #   Repository variable: ALLOWED_ORIGINS = https://yourapp.com,https://www.yourapp.com,http://localhost:5173
 #   (comma-separated; include localhost if you hit production Edge from Vite dev)
 
@@ -38,12 +38,14 @@ jobs:
           # and failed a production deploy on 2026-11-18. Bump deliberately.
           version: 3.1.0
 
-      - name: Set DEPLOY_SHA for /health
+      # /health reports the deployed commit. Written into the bundle rather
+      # than set as a project secret, so the deploy token only needs the
+      # "Edge Functions: Read and write" permission — scoped tokens without
+      # secrets access were refused here on 2026-12-11.
+      - name: Stamp deployed commit for /health
         run: >
-          supabase secrets set
-          "DEPLOY_SHA=${{ github.sha }}"
-          --project-ref "${{ secrets.SUPABASE_PROJECT_REF }}"
-          --yes
+          printf "export const DEPLOY_SHA: string = '%s';\n" "${{ github.sha }}"
+          > supabase/functions/make-server-cbd74580/deploy-version.ts
 
       - name: Sync ALLOWED_ORIGINS (optional)
         if: vars.ALLOWED_ORIGINS != ''
