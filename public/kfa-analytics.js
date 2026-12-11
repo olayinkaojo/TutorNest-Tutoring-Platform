@@ -6,9 +6,14 @@
  * - GA4 property: G-DCR9H2ZGW0, shared by www. and app. so a visitor who
  *   lands from an ad and signs up in the app is one journey (GA's cookie is
  *   set on .knowledgefonsacademy.com automatically).
- * - Opt-out model, matching the published Cookie Policy: analytics on by
- *   default, a small notice offers "Decline". Advertising storage stays
- *   denied — nothing here does ad remarketing.
+ * - Analytics is opt-out, matching the published Cookie Policy: on by
+ *   default, a small notice offers "Decline".
+ * - Advertising (ad_storage / ad_user_data / ad_personalization) is opt-IN:
+ *   denied until the visitor clicks "OK" on the notice. The Cookie Policy
+ *   promises consent before advertising cookies, so never default these on.
+ * - Cookie values: 'all' (OK — analytics + ads), 'denied' (Decline), and the
+ *   legacy 'granted' (OK clicked before ads existed — analytics only; the
+ *   notice is shown again so they can opt in to ads).
  * - The choice lives in a cookie on the parent domain so it carries across
  *   both sites.
  * - App code reports conversions with window.kfaTrack(name, params).
@@ -20,7 +25,7 @@
   var isProd = /(^|\.)knowledgefonsacademy\.com$/.test(host);
 
   function readChoice() {
-    var m = document.cookie.match(/(?:^|; )kfa_analytics=(granted|denied)/);
+    var m = document.cookie.match(/(?:^|; )kfa_analytics=(all|granted|denied)/);
     return m ? m[1] : null;
   }
   function writeChoice(value) {
@@ -33,11 +38,12 @@
   window.gtag = window.gtag || gtag;
 
   var choice = readChoice();
+  var ads = choice === 'all' ? 'granted' : 'denied';
   window.gtag('consent', 'default', {
     analytics_storage: choice === 'denied' ? 'denied' : 'granted',
-    ad_storage: 'denied',
-    ad_user_data: 'denied',
-    ad_personalization: 'denied',
+    ad_storage: ads,
+    ad_user_data: ads,
+    ad_personalization: ads,
   });
 
   // Only production domains report — local dev and Vercel preview URLs
@@ -55,7 +61,7 @@
     try { window.gtag('event', name, params || {}); } catch (e) { /* never break the page */ }
   };
 
-  if (choice) return;
+  if (choice === 'all' || choice === 'denied') return;
 
   function showNotice() {
     if (document.getElementById('kfa-analytics-notice')) return;
@@ -66,7 +72,7 @@
     bar.style.cssText = 'position:fixed;left:16px;right:16px;bottom:16px;z-index:2147483000;max-width:560px;margin:0 auto;background:#fff;color:#1f2937;border:1px solid #e5e7eb;border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.15);padding:14px 16px;font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;display:flex;flex-wrap:wrap;gap:10px;align-items:center';
     var text = document.createElement('p');
     text.style.cssText = 'margin:0;flex:1 1 260px';
-    text.innerHTML = 'We use analytics cookies to understand how families find us and improve the site. <a href="https://www.knowledgefonsacademy.com/cookies" style="color:#625d9c;text-decoration:underline">Cookie policy</a>';
+    text.innerHTML = 'We use cookies to understand how families find us, improve the site, and measure our adverts. <a href="https://www.knowledgefonsacademy.com/cookies" style="color:#625d9c;text-decoration:underline">Cookie policy</a>';
     var actions = document.createElement('div');
     actions.style.cssText = 'display:flex;gap:8px;margin-left:auto';
     function btn(label, primary, onClick) {
@@ -79,11 +85,22 @@
     }
     actions.appendChild(btn('Decline', false, function () {
       writeChoice('denied');
-      window.gtag('consent', 'update', { analytics_storage: 'denied' });
+      window.gtag('consent', 'update', {
+        analytics_storage: 'denied',
+        ad_storage: 'denied',
+        ad_user_data: 'denied',
+        ad_personalization: 'denied',
+      });
       bar.remove();
     }));
     actions.appendChild(btn('OK', true, function () {
-      writeChoice('granted');
+      writeChoice('all');
+      window.gtag('consent', 'update', {
+        analytics_storage: 'granted',
+        ad_storage: 'granted',
+        ad_user_data: 'granted',
+        ad_personalization: 'granted',
+      });
       bar.remove();
     }));
     bar.appendChild(text);
